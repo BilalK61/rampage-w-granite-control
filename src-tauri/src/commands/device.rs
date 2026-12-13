@@ -1,4 +1,6 @@
 /// Tauri commands for HID device listing and hardware state query.
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use hidapi::HidApi;
 use crate::hid::device::{BT_USAGE_PAGE, list_all_hid_devices, find_rgb_device_path, read_hardware_rgb_state, DeviceSnapshot, RgbLink, TARGET_VID, is_dongle_pid};
 use crate::hid::protocol::{HardwareRgbState, DongleStatus};
@@ -137,9 +139,28 @@ fn read_dongle_status(api: &HidApi, path: &str) -> Option<DongleStatus> {
     RgbLink::open(api, path).ok()?.dongle_status().ok().flatten()
 }
 
-/// Battery level over Bluetooth.
+const BT_BATTERY_TTL: Duration = Duration::from_secs(60);
+const BT_BATTERY_IDLE_CUTOFF_MS: u64 = 15_000;
+static BT_BATTERY_CACHE: Mutex<Option<(Instant, Option<u8>)>> = Mutex::new(None);
+
+/// Battery level over Bluetooth, cached and skipped while the system is idle
+/// so periodic status checks never wake the keyboard's LEDs out of sleep.
 fn read_bluetooth_battery(api: &HidApi, path: &str) -> Option<u8> {
-    RgbLink::open(api, path).ok()?.battery()
+    let idle = get_system_idle_ms() >= BT_BATTERY_IDLE_CUTOFF_MS;
+    {
+        let cache = BT_BATTERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, level)) = *cache {
+            if at.elapsed() < BT_BATTERY_TTL || idle {
+                return level;
+            }
+        } else if idle {
+            return None;
+        }
+    }
+    let level = RgbLink::open(api, path).ok()?.battery();
+    let mut cache = BT_BATTERY_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    *cache = Some((Instant::now(), level));
+    level
 }
 
 /// Returns live keyboard battery and charging status.

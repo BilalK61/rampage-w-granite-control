@@ -117,13 +117,13 @@ export class RGBEngine {
     this.sendHardwareReport();
   }
 
-  setEffect(effectName) {
+  setEffect(effectName, skipHardware = false) {
     // Per-key colors are inline styles that other effects never overwrite.
     if (this.currentEffect === 'custom_per_key' && effectName !== 'custom_per_key') {
       Object.values(this.keyElementsMap).forEach(el => this.unpaintKey(el));
     }
     this.currentEffect = effectName;
-    this.sendHardwareReport();
+    if (!skipHardware) this.sendHardwareReport();
   }
 
   paintKey(el, hex) {

@@ -1244,7 +1244,7 @@ function applyLightingState() {
       });
     } else {
       rgbEngine.clearCustomKeyColors();
-      rgbEngine.setEffect(state.activeEffect);
+      rgbEngine.setEffect(state.activeEffect, true);
     }
   }
 }
@@ -1331,7 +1331,10 @@ setInterval(async () => {
 });
 window.addEventListener('focus', registerActivity);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) registerActivity();
+  if (!document.hidden) {
+    registerActivity();
+    refreshHardwareStatus();
+  }
 });
 
 // Global Keydown Handler for Hardware Press Simulation & Switch Tester
@@ -1418,7 +1421,7 @@ try {
         });
       } else {
         rgbEngine.clearCustomKeyColors();
-        rgbEngine.setEffect(effectName);
+        rgbEngine.setEffect(effectName, true);
       }
     }
     renderApp();
@@ -1604,6 +1607,8 @@ loadAutostart();
 refreshHardwareStatus();
 renderApp();
 
-// Periodic Live Connection & Battery Poller (Every 1500ms)
-setInterval(refreshHardwareStatus, 1500);
+// Periodic Live Connection & Battery Poller (Every 1500ms while window is visible)
+setInterval(() => {
+  if (!document.hidden) refreshHardwareStatus();
+}, 1500);
 

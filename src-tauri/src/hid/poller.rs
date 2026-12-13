@@ -13,9 +13,10 @@
 use std::sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}};
 use std::time::Duration;
 use tokio::time;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use hidapi::HidApi;
 
+use crate::commands::device::get_system_idle_ms;
 use super::device::{find_rgb_device_path, note_hardware_mode, RgbLink};
 use super::protocol::{HardwareRgbState, build_get_ledparam_packet, parse_get_ledparam_reply};
 
@@ -72,11 +73,29 @@ const WIRED_POLL: Duration = Duration::from_millis(400);
 /// Poll period through the 2.4G dongle: each query is a multi-step RF
 /// handshake, so poll at the vendor driver's 2s cadence.
 const DONGLE_POLL: Duration = Duration::from_secs(2);
+/// Stop querying GET_LEDPARAM after this much system inactivity so the
+/// keyboard's own backlight sleep timer isn't reset by background polls.
+const POLL_IDLE_CUTOFF_MS: u64 = 15_000;
+
+fn window_is_active(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    window.is_visible().unwrap_or(false)
+        && !window.is_minimized().unwrap_or(false)
+        && window.is_focused().unwrap_or(false)
+}
+
+fn should_poll(window_active: bool, idle_ms: u64) -> bool {
+    window_active && idle_ms < POLL_IDLE_CUTOFF_MS
+}
 
 /// Spawn the hardware polling loop (400ms wired, 2s via dongle).
 ///
 /// Emits `hardware-rgb-sync` to the frontend whenever the keyboard's
 /// physical state changes (e.g. via Fn+\ or Fn+arrow shortcuts).
+/// Only polls while the main window is visible/focused and the user is active,
+/// so background HID queries never wake the keyboard's LEDs out of sleep.
 pub fn spawn_poller(app_handle: AppHandle, guard: PollGuard) {
     tauri::async_runtime::spawn(async move {
         let mut period = WIRED_POLL;
@@ -87,7 +106,7 @@ pub fn spawn_poller(app_handle: AppHandle, guard: PollGuard) {
         loop {
             time::sleep(period).await;
 
-            if guard.is_suppressed() {
+            if guard.is_suppressed() || !should_poll(window_is_active(&app_handle), get_system_idle_ms()) {
                 continue;
             }
             let read_epoch = guard.epoch();
@@ -99,8 +118,9 @@ pub fn spawn_poller(app_handle: AppHandle, guard: PollGuard) {
                 let mut link = RgbLink::open(&api, &path).ok()?;
                 let state = link.query(&build_get_ledparam_packet()).ok()
                     .and_then(|reply| parse_get_ledparam_reply(&reply));
-                // Battery level over 2.4G or Bluetooth (None over the cable).
-                let battery = link.battery();
+                // 2.4G dongle status (0xF7) is dongle-local and doesn't wake the keyboard;
+                // Bluetooth battery is handled by the cached battery command instead.
+                let battery = if link.is_dongle() { link.battery() } else { None };
                 Some((state, link.is_wireless(), battery))
             })
             .await;
@@ -205,5 +225,14 @@ mod tests {
         assert!(g.is_suppressed(), "should be suppressed immediately after call");
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(!g.is_suppressed(), "should clear after duration");
+    }
+
+    #[test]
+    fn poller_pauses_when_window_inactive_or_user_idle() {
+        assert!(should_poll(true, 0));
+        assert!(should_poll(true, POLL_IDLE_CUTOFF_MS - 1));
+        assert!(!should_poll(true, POLL_IDLE_CUTOFF_MS));
+        assert!(!should_poll(false, 0));
+        assert!(!should_poll(false, POLL_IDLE_CUTOFF_MS));
     }
 }

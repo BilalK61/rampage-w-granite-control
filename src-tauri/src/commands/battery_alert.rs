@@ -99,8 +99,13 @@ pub fn spawn_tray_tooltip(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             let status = tokio::task::spawn_blocking(get_battery_status).await;
-            if let (Ok(status), Some(tray)) = (status, app.tray_by_id(TRAY_ID)) {
-                let _ = tray.set_tooltip(Some(tooltip_text(&status)));
+            if let Ok(status) = status {
+                if status.is_connected && status.connection_type != "wired" && status.percentage > 0 {
+                    on_battery_reading(&app, status.percentage.min(100));
+                }
+                if let Some(tray) = app.tray_by_id(TRAY_ID) {
+                    let _ = tray.set_tooltip(Some(tooltip_text(&status)));
+                }
             }
             tokio::time::sleep(TOOLTIP_REFRESH).await;
         }
