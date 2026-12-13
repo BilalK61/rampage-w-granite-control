@@ -220,14 +220,13 @@ function renderBatteryIndicator() {
 // Render Complete UI Structure
 function renderApp() {
   const isLight = state.theme === 'light';
-  const logoSrc = isLight ? '/rampage-seeklogo.png' : '/rampage-seeklogo-beyaz.png';
 
   app.innerHTML = `
     <!-- Sidebar Navigation -->
     <aside class="sidebar">
-      <!-- Rampage Official Brand Header (Aligned with Top Navbar) -->
+      <!-- Brand Header (Aligned with Top Navbar) -->
       <div class="brand-container">
-        <img src="${logoSrc}" alt="Rampage" class="rampage-brand-img" onerror="this.replaceWith(Object.assign(document.createElement('span'), { className: 'brand-fallback', textContent: 'W-Control' }))" />
+        <span class="brand-fallback">W-Control</span>
       </div>
 
       <nav class="nav-menu">
